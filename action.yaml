@@ -115,13 +115,28 @@ runs:
         esac
 
         version="${FLOW_VERSION:-latest}"
-        if [ "$version" = "main" ]; then
-          echo "cache-key=flow-main-${{ runner.os }}-${{ runner.arch }}-$(date +%Y%m%d)" >> "$GITHUB_OUTPUT"
+        # Key "latest" on the release it means today, or a cached binary outlives new flow releases.
+        if [ "$version" = "latest" ]; then
+          auth=()
+          [ -n "$GH_TOKEN" ] && auth=(-H "Authorization: Bearer $GH_TOKEN")
+          resolved=$(curl -fsSL "${auth[@]}" https://api.github.com/repos/flowexec/flow/releases/latest \
+            | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' || true)
+          if [ -n "$resolved" ]; then
+            version="$resolved"
+          else
+            echo "::warning::Could not resolve the latest flow release; caching it for today only"
+          fi
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+        if [ "$version" = "main" ] || [ "$version" = "latest" ]; then
+          echo "cache-key=flow-${version}-${{ runner.os }}-${{ runner.arch }}-$(date +%Y%m%d)" >> "$GITHUB_OUTPUT"
         else
-          echo "cache-key=flow-${version}-${{ runner.os }}-${{ runner.arch }}" >> "$GITHUB_OUTPUT"
+          echo "cache-key=flow-${version#v}-${{ runner.os }}-${{ runner.arch }}" >> "$GITHUB_OUTPUT"
         fi
       env:
         FLOW_VERSION: ${{ inputs.flow-version }}
+        GH_TOKEN: ${{ github.token }}
 
     - name: Cache flow binary
       if: inputs.flow-binary == ''
@@ -138,7 +153,7 @@ runs:
         source "$SCRIPTS_DIR/install-flow.sh"
       env:
         SCRIPTS_DIR: ${{ github.action_path }}/scripts
-        FLOW_VERSION: ${{ inputs.flow-version }}
+        FLOW_VERSION: ${{ steps.flow-paths.outputs.version }}
         FLOW_BINARY: ${{ inputs.flow-binary }}
         TIMEOUT: ${{ inputs.timeout }}
         CACHE_HIT: ${{ steps.flow-cache.outputs.cache-hit }}
